@@ -1,0 +1,47 @@
+name: How many Macs at once
+on: [push, workflow_dispatch]
+permissions:
+  actions: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: macos-latest
+    steps:
+      - run: sleep 150
+  count:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HERE: ${{ github.repository }}
+      RUN: ${{ github.run_id }}
+    steps:
+      - shell: bash
+        run: |
+          macs='[.jobs[] | select(.status == "in_progress" and (.labels | any(startswith("macos"))))] | length'
+          best=0 both=0
+          while :; do
+            there=0
+            for repo in Fenir Fenir-mobile hermes-conduit hermes-conduit-desktop hermes-conduit-notifier; do
+              for run in $(gh api "repos/kaishi00/$repo/actions/runs?status=in_progress&per_page=50" --jq '.workflow_runs[].id' || true); do
+                n=$(gh api "repos/kaishi00/$repo/actions/runs/$run/jobs?per_page=100" --jq "$macs") || n=0
+                there=$((there + n))
+              done
+            done
+            here=$(gh api "repos/$HERE/actions/runs/$RUN/jobs?per_page=100" --jq "$macs") || here=0
+            left=$(gh api "repos/$HERE/actions/runs/$RUN/jobs?per_page=100" --jq '[.jobs[] | select(.status != "completed" and (.labels | any(startswith("macos"))))] | length') || left=1
+            echo "$(date -u +%T) here $here, kaishi00 $there"
+            [ "$here" -gt "$best" ] && best=$here
+            [ "$here" -gt 0 ] && [ $((here + there)) -gt "$both" ] && both=$((here + there))
+            [ "$left" -eq 0 ] && break
+            sleep 20
+          done
+          {
+            echo "## Most Macs at once: $best here, $both together with kaishi00"
+            echo "More than 5 together means this organization has its own."
+            echo
+            gh api "repos/$HERE/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[] | select(.labels | any(startswith("macos"))) | "- \(.name): \(.started_at) to \(.completed_at)"'
+          } >> "$GITHUB_STEP_SUMMARY"
+ 
